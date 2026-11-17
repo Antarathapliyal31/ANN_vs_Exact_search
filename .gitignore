@@ -1,0 +1,11 @@
+# Large files stay out of git
+data/
+indexes/
+results/cache/
+*.npy
+*.faiss
+*.tsv
+*.gz
+.venv/
+__pycache__/
+.DS_Store

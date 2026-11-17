@@ -1,0 +1,7 @@
+faiss-cpu
+sentence-transformers
+torch
+numpy
+pandas
+tqdm
+requests
