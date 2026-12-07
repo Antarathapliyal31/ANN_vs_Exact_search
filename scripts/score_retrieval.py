@@ -97,12 +97,10 @@ def main():
     t0 = time.time()
     results = np.load(args.results)
     ids = np.load(Path(args.model_dir) / "ids.npy")
-    qids = np.load(Path(args.model_dir) / "question_qids.npy")
     questions = [json.loads(line) for line in open(args.questions)]
-    if len(questions) != len(results):  # results may cover a subset (e.g. the 1,000 eval questions)
-        by_id = {q["qid"]: q for q in questions}
-        questions = [by_id[q] for q in qids[: len(results)]]
-    assert len(questions) == len(results), "results and questions have different lengths"
+    if len(questions) != len(results):
+        sys.exit(f"results have {len(results)} questions but {args.questions} has {len(questions)}. "
+                 f"For files made on the 1,000 eval questions, add: --questions data/questions_eval.jsonl")
 
     needed = set(np.unique(results).tolist())
     texts = load_needed_texts(args.corpus, needed, ids)
