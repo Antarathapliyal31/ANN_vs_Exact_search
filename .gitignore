@@ -10,3 +10,4 @@ results/cache/
 __pycache__/
 .DS_Store
 .venv-old/
+.env

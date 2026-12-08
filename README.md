@@ -59,7 +59,13 @@ a **paired** bootstrap over the same questions.
    bottleneck**: an answer string is in the top 5 for 87% of questions, but Llama gets an exact
    match for only 47%.
 
-6. **Retrieval time is small next to generation time.** Llama takes a median of about 2 s per
+6. **Answer@5 predicts the LLM's answers better than strict gold@5.** Strict gold counts only the
+   one annotated passage, but Llama also uses other passages that contain the answer. When the
+   gold passage is missing but another top-5 passage has the answer, Llama still gets 43.8% exact
+   match (vs 55.5% with the gold passage and 5.4% with no answer passage). This is why reranking
+   that lowers strict gold@5 barely changes the answers.
+
+7. **Retrieval time is small next to generation time.** Llama takes a median of about 2 s per
    answer on the Mac, so saving 28 ms of retrieval is about 1.4% of the end-to-end time.
 
 ---
@@ -107,6 +113,26 @@ including the bge reranker).
 | Exact + MiniLM rerank 50 | 46.1% [42.9–49.2] | 59.0% [56.3–61.8] | −1.2 [−3.3, +0.9] |
 
 Full table: [`results/llm_summary.md`](results/llm_summary.md).
+
+### Which retrieval metric predicts the answers?
+
+On the same 1,000 questions × 7 configurations (7,000 question-configuration pairs):
+
+| | Strict gold@5 | Answer@5 |
+|---|---:|---:|
+| Correlation with EM across the 7 configurations | 0.80 | **0.96** |
+| Correlation with EM per question-configuration pair | 0.26 | **0.33** |
+
+The per-pair difference (answer@5 − strict@5) is +0.067, 95% CI [+0.024, +0.110], bootstrap over
+questions, so answer@5 is the significantly better predictor.
+
+| Retrieval situation in the top 5 | Share of pairs | Llama EM [95% CI] |
+|---|---:|---|
+| Annotated gold passage present | 66.3% | 55.5% [52.3–58.8] |
+| Gold missing, another passage contains the answer | 19.8% | 43.8% [38.1–49.1] |
+| No passage contains the answer | 13.9% | 5.4% [2.6–8.2] |
+
+Full table: [`results/metric_vs_answers.md`](results/metric_vs_answers.md).
 
 **How to read Δ:** if the confidence interval contains 0, the configuration is statistically
 indistinguishable from exact search. If it is entirely above 0, it is significantly better; if
@@ -248,12 +274,14 @@ ANN_vs_Exact_search/
 │   ├── score_retrieval.py    Score any result file: strict / lenient / answer @k with CIs
 │   ├── summarize.py          Step 7  one table for all configurations, paired Δ vs exact
 │   ├── answer.py             Step 8  Llama answers for 7 configurations, EM / F1 with CIs
+│   ├── metric_vs_answers.py  Step 8b which retrieval metric (strict@5 or answer@5) predicts EM
 │   ├── make_figures.py       Step 9  the five paper figures
 │   └── diag_reranker.py      Diagnostic for the bge-reranker collapse (see Limitations)
 ├── results/                  Summary tables (small, committed)
 │   ├── summary_table_all.md / .csv
 │   ├── summary_table_eval.md / .csv
-│   └── llm_summary.md
+│   ├── llm_summary.md
+│   └── metric_vs_answers.md
 ├── figures/                  fig1–fig5, PDF + PNG
 └── data/                     NOT in git (tens of GB); created by the scripts
     ├── raw/                  downloaded .gz files
@@ -354,6 +382,12 @@ Answers are cached by (question, exact top-5 passages): configurations that give
 five passages reuse one answer, and a stopped run resumes where it left off. If generation slows
 down a lot, stop it, quit and reopen Ollama, and rerun.
 
+Then compare the retrieval metrics with the answers (a few seconds, no Ollama needed):
+
+```bash
+python scripts/metric_vs_answers.py
+```
+
 ### Step 9: figures
 
 ```bash
@@ -365,6 +399,7 @@ To copy the small summary tables into the committed `results/` folder:
 ```bash
 cp data/results/bge-small-en-v1.5/summary_table_*.{md,csv} results/
 cp data/results/bge-small-en-v1.5/llm/llm_summary.md results/
+cp data/results/bge-small-en-v1.5/llm/metric_vs_answers.md results/
 ```
 
 ---
@@ -388,6 +423,7 @@ corpus row numbers, shape `[n_questions, K]`, best first.
 | `summary_table_{all,eval}.{md,csv}` | the comparison tables |
 | `llm/answers_<config>.jsonl` | each question's Llama answer, gold answers, EM, F1 |
 | `llm/llm_summary.{md,json}` | the answer-accuracy table |
+| `llm/metric_vs_answers.{md,json}` | strict@5 vs answer@5 as predictors of EM / F1 |
 
 ---
 
