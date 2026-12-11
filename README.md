@@ -41,8 +41,10 @@ a **paired** bootstrap over the same questions.
 
 2. **A reranker alone mostly hurts on this corpus.** Reranking the top 10 with MiniLM gives
    +0.9 points (not significant). Reranking bigger pools makes things **worse**: −6.1 points with a
-   pool of 200. The reranker gets distracted by the hard negatives (passages that look relevant
-   but don't contain the answer).
+   pool of 200. This is a weak-reranker problem, not a rule: the stronger `bge-reranker-v2-m3`
+   gets **better** as the pool grows (75.9% strict@5 with 10 passages, 82.0% with 200, against
+   67.1% for exact search on the 1,000 eval questions), but costs 232 ms for 10 passages and
+   5.9 s for 200.
 
 3. **Score fusion works.** Combining the embedding score with the reranker score (each
    standardized, weight chosen by cross-validation) beats exact search: +3.1 points with a pool
@@ -57,7 +59,9 @@ a **paired** bootstrap over the same questions.
    HNSW with `efSearch` ≥ 64 plus fusion gives answers statistically equal to exact search.
    Only very low-recall retrieval (HNSW `efSearch = 10`, −4.1 EM) clearly hurts. The **LLM is the
    bottleneck**: an answer string is in the top 5 for 87% of questions, but Llama gets an exact
-   match for only 47%.
+   match for only 47%. An **LLM judge** (Claude Haiku), which also accepts correct answers worded
+   differently, gives the same result: exact search and HNSW `efSearch = 128` + fusion 20 are tied
+   at 68.2% (Δ 0.0 [−1.9, +1.9]).
 
 6. **Answer@5 predicts the LLM's answers better than strict gold@5.** Strict gold counts only the
    one annotated passage, but Llama also uses other passages that contain the answer. When the
@@ -99,6 +103,20 @@ including the bge reranker).
 | Exact + bge rerank 10 | 127.3 | 70.3% | +3.2 [+1.1, +5.6] |
 | Exact + bge rerank 200 | 2185.0 | 18.5% | −48.6 [−51.8, −45.2] (see [Limitations](#limitations)) |
 | Exact + bge fusion 10 | 127.3 | **71.1%** | **+4.0 [+2.1, +5.8]** |
+| HNSW ef=128 + bge fusion 10 | 85.3 | **70.6%** | **+3.5 [+1.5, +5.5]** |
+
+### Third reranker, 1,000 eval questions (bge-reranker-v2-m3)
+
+| Configuration | Rerank ms | Strict@5, reranker alone | Strict@5, fusion |
+|---|---:|---:|---:|
+| Exact + v2-m3, pool 10 | 232 | 75.9% | 75.9% |
+| Exact + v2-m3, pool 200 | 5,888 | **82.0%** | 82.0% |
+| HNSW ef=128 + v2-m3, pool 10 | 232 | 75.3% | 75.3% |
+| HNSW ef=128 + v2-m3, pool 100 | 2,601 | 81.5% | 81.5% |
+
+Unlike MiniLM and bge-reranker-base, v2-m3 improves as the pool grows. Fusion adds nothing:
+cross-validation picked α = 1 (reranker only) in every fold. Every pool size, with 95% CIs, is in
+[`results/summary_table_eval.md`](results/summary_table_eval.md).
 
 ### LLM answers, 1,000 eval questions (Llama 3.1 8B, top 5 passages)
 
@@ -113,6 +131,22 @@ including the bge reranker).
 | Exact + MiniLM rerank 50 | 46.1% [42.9–49.2] | 59.0% [56.3–61.8] | −1.2 [−3.3, +0.9] |
 
 Full table: [`results/llm_summary.md`](results/llm_summary.md).
+
+### LLM judge, 1,000 eval questions
+
+Exact match gives 0 to "Steelers" for "Pittsburgh Steelers". `judge.py` re-scores the answers of
+the two key configurations with Claude Haiku (answers that are already an exact match count as
+correct without asking):
+
+| | Exact match [95% CI] | LLM judge [95% CI] |
+|---|---|---|
+| Exact search | 47.3% [44.2–50.5] | 68.2% [65.3–71.0] |
+| HNSW ef=128 + fusion 20 | 46.9% [43.8–50.1] | 68.2% [65.3–71.1] |
+| Paired difference | −0.4 [−2.2, +1.3] | 0.0 [−1.9, +1.9] |
+
+The judge accepted 209 of the 527 answers that exact match rejected for exact search, so exact
+match undercounts Llama by about 21 points, but the two configurations stay tied. Full table:
+[`results/judge_summary.md`](results/judge_summary.md).
 
 ### Which retrieval metric predicts the answers?
 
@@ -200,7 +234,7 @@ exactly the same passages.
 **Cross-encoder reranker.** A model that reads the question and one passage *together* and
 outputs a relevance score. It is more accurate per pair than embeddings but much slower, so it is
 only applied to a small pool of top candidates. Used here: `cross-encoder/ms-marco-MiniLM-L-6-v2`
-(MiniLM, fast) and `BAAI/bge-reranker-base` (bigger).
+(MiniLM, fast), `BAAI/bge-reranker-base` (bigger) and `BAAI/bge-reranker-v2-m3` (strongest, slowest).
 
 **Reranking pool size N.** How many top candidates are passed to the reranker (10 to 200).
 
@@ -247,7 +281,8 @@ questions. This cancels question-to-question variation, so paired intervals are 
 | Embedding model | `BAAI/bge-small-en-v1.5` (384-d), normalized vectors, BGE query instruction on questions |
 | Exact search | FAISS `IndexFlatIP`, top 200 |
 | ANN | FAISS `IndexHNSWFlat`, M = 32, efConstruction = 200 (built in 4.0 min, 3.62 GB); efSearch ∈ {10, 16, 32, 64, 128, 256, 512} |
-| Rerankers | MiniLM-L6 (all questions), bge-reranker-base (1,000 eval questions), max 256 tokens |
+| Rerankers | MiniLM-L6 (all questions); bge-reranker-base and bge-reranker-v2-m3 (1,000 eval questions); max 256 tokens |
+| LLM judge | Claude Haiku (`claude-haiku-5-5`) via the Anthropic API, on 2 configurations |
 | Pools | 10, 20, 50, 100, 200, plus each HNSW run's full list |
 | LLM | Llama 3.1 8B via Ollama, temperature 0, max 32 output tokens, context 4096, top 5 passages, short-answer prompt |
 | Latency | One question at a time. Search on **1 CPU thread** (exact search is 14.8 ms on 14 threads); reranking on the Apple GPU (MPS); median reported |
@@ -275,14 +310,18 @@ ANN_vs_Exact_search/
 │   ├── summarize.py          Step 7  one table for all configurations, paired Δ vs exact
 │   ├── answer.py             Step 8  Llama answers for 7 configurations, EM / F1 with CIs
 │   ├── metric_vs_answers.py  Step 8b which retrieval metric (strict@5 or answer@5) predicts EM
+│   ├── judge.py              Step 8c re-score the answers with an LLM judge (Claude)
 │   ├── make_figures.py       Step 9  the five paper figures
-│   └── diag_reranker.py      Diagnostic for the bge-reranker collapse (see Limitations)
+│   ├── diag_reranker.py      Diagnostic: rules out cache, GPU and batching for the bge collapse
+│   └── diag_bge_topk.py      Diagnostic: which kinds of passages bge-reranker-base ranks top
 ├── results/                  Summary tables (small, committed)
 │   ├── summary_table_all.md / .csv
 │   ├── summary_table_eval.md / .csv
 │   ├── llm_summary.md
-│   └── metric_vs_answers.md
+│   ├── metric_vs_answers.md
+│   └── judge_summary.md
 ├── figures/                  fig1–fig5, PDF + PNG
+├── report/                   the final report (PDF)
 └── data/                     NOT in git (tens of GB); created by the scripts
     ├── raw/                  downloaded .gz files
     ├── corpus.tsv, questions_all.jsonl, questions_eval.jsonl, corpus_stats.json
@@ -344,6 +383,13 @@ python scripts/fusion.py
 # bge-reranker-base on the 1,000 eval questions (slower model)
 python scripts/rerank.py --reranker BAAI/bge-reranker-base --questions data/questions_eval.jsonl
 python scripts/fusion.py --reranker BAAI/bge-reranker-base --questions data/questions_eval.jsonl
+
+# bge-reranker-v2-m3 on the 1,000 eval questions (slowest; about 6 s per question at pool 200)
+caffeinate -i python scripts/rerank.py --reranker BAAI/bge-reranker-v2-m3 --questions data/questions_eval.jsonl
+python scripts/fusion.py --reranker BAAI/bge-reranker-v2-m3 --questions data/questions_eval.jsonl
+
+# why bge-reranker-base collapses (cached scores only, no model runs)
+python scripts/diag_bge_topk.py
 ```
 
 ### Step 6: score every result file
@@ -388,6 +434,14 @@ Then compare the retrieval metrics with the answers (a few seconds, no Ollama ne
 python scripts/metric_vs_answers.py
 ```
 
+LLM judge (needs an Anthropic API key; keep it in your terminal, never in a committed file):
+
+```bash
+export ANTHROPIC_API_KEY=...               # your key
+python scripts/judge.py --limit 20         # quick test
+python scripts/judge.py                    # full run; verdicts are cached, so it resumes if stopped
+```
+
 ### Step 9: figures
 
 ```bash
@@ -400,6 +454,7 @@ To copy the small summary tables into the committed `results/` folder:
 cp data/results/bge-small-en-v1.5/summary_table_*.{md,csv} results/
 cp data/results/bge-small-en-v1.5/llm/llm_summary.md results/
 cp data/results/bge-small-en-v1.5/llm/metric_vs_answers.md results/
+cp data/results/bge-small-en-v1.5/llm/judge_summary.md results/
 ```
 
 ---
@@ -416,6 +471,7 @@ corpus row numbers, shape `[n_questions, K]`, best first.
 | `<source>_rr{N}_rows.npy` | source's top N reranked by MiniLM |
 | `<source>_fuse{N}_rows.npy` | source's top N reordered by score fusion |
 | `..._bge-reranker-base_questions_eval_rows.npy` | same, with bge-reranker-base, eval questions only |
+| `..._bge-reranker-v2-m3_questions_eval_rows.npy` | same, with bge-reranker-v2-m3, eval questions only |
 | `<name>_metrics.json`, `<name>_ranks.npz` | output of `score_retrieval.py` for that file |
 | `hnsw_M32_efc200_summary.json` | build time, latency and ANN recall per efSearch |
 | `exact_timing.json`, `rerank_latency[_tag].json` | timing |
@@ -424,17 +480,23 @@ corpus row numbers, shape `[n_questions, K]`, best first.
 | `llm/answers_<config>.jsonl` | each question's Llama answer, gold answers, EM, F1 |
 | `llm/llm_summary.{md,json}` | the answer-accuracy table |
 | `llm/metric_vs_answers.{md,json}` | strict@5 vs answer@5 as predictors of EM / F1 |
+| `llm/judge_cache_<model>.jsonl`, `llm/judge_summary.{md,json}` | LLM judge verdicts and the comparison table |
 
 ---
 
 ## Limitations
 
 - **bge-reranker-base collapses on large pools.** Alone, it gets worse as the pool grows (strict@5
-  70.3% with 10 passages, 18.5% with 200). It gives near-maximum scores (logit ≈ 10.3) to some
-  long, irrelevant passages. We ruled out the cache, the Mac GPU, batching and the
-  `transformers` version (`scripts/diag_reranker.py` checks the first three). The cause is
-  unresolved, so we only rely on its pool-10 and fusion results; fusion is robust to it (+3 to +4
-  points).
+  70.3% with 10 passages, 18.5% with 200). The cache, the Mac GPU, batching and the
+  `transformers` version are ruled out (`scripts/diag_reranker.py`). `scripts/diag_bge_topk.py`
+  shows why: it is **not** fooled by hard negatives (6.8% of the 200-passage pool but only 1.2% of
+  its top 5); it scores almost everything as relevant (median probability 0.88 even for random
+  filler, 1.00 for gold), so its top 5 is close to a random sample of the pool, which is half
+  random filler. With 10 candidates this does little harm. Fusion fixes it because the embedding
+  score still separates relevant from random passages, and the stronger `bge-reranker-v2-m3` does
+  not have the problem.
+- **The LLM judge gave no verdict for 26 of 720 judged answers (3.6%)** even after retries; they
+  count as incorrect in both configurations. Only two configurations were judged.
 - **Latency setting.** Search is timed on 1 CPU thread, one query at a time, to compare HNSW and
   exact search fairly. With all 14 cores, exact search drops to 14.8 ms. Reranking runs on the
   Apple GPU. Absolute numbers will differ on other hardware.
